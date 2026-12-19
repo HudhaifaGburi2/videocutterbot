@@ -26,6 +26,10 @@ class FakeTelegram(BaseRequest):
         self.videos = []                # bytes of every uploaded video, in order
         self.failures = {}              # api method -> [(http status, body dict), ...]
         self.timeouts = []              # (api method, timeouts the bot asked for)
+        # The bot's profile, each kind keyed by language code ("" = everyone else).
+        self.profile = {"commands": {}, "description": {}, "about": {}}
+        self.pictures = []              # bytes of every uploaded profile picture, in order
+        self.pictures_already_set = 0   # profile pictures the bot had before the test
         self._next_message_id = 100
 
     # -- BaseRequest interface -------------------------------------------------
@@ -103,6 +107,39 @@ class FakeTelegram(BaseRequest):
             video={"file_id": "sent", "file_unique_id": "u-sent", "width": 1, "height": 1,
                    "duration": 1},
         )
+
+    def _getMyCommands(self, params, _data):
+        return self.profile["commands"].get(params.get("language_code", ""), [])
+
+    def _setMyCommands(self, params, _data):
+        self.profile["commands"][params.get("language_code", "")] = params["commands"]
+        return True
+
+    def _getMyDescription(self, params, _data):
+        found = self.profile["description"].get(params.get("language_code", ""), "")
+        return {"description": found}
+
+    def _setMyDescription(self, params, _data):
+        self.profile["description"][params.get("language_code", "")] = params["description"]
+        return True
+
+    def _getMyShortDescription(self, params, _data):
+        found = self.profile["about"].get(params.get("language_code", ""), "")
+        return {"short_description": found}
+
+    def _setMyShortDescription(self, params, _data):
+        self.profile["about"][params.get("language_code", "")] = params["short_description"]
+        return True
+
+    def _getUserProfilePhotos(self, params, _data):
+        count = self.pictures_already_set + len(self.pictures)
+        size = {"file_id": "pic", "file_unique_id": "u-pic", "width": 640, "height": 640}
+        return {"total_count": count, "photos": [[size]] * min(count, params.get("limit", 100))}
+
+    def _setMyProfilePhoto(self, params, data):
+        for _name, content, _mime in data.multipart_data.values():
+            self.pictures.append(content if isinstance(content, bytes) else content.read())
+        return True
 
     # -- Conveniences for assertions -------------------------------------------
     def sent(self, api_method):

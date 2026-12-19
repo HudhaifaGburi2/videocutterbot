@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -572,6 +573,125 @@ def test_stopping_the_bot_ends_a_running_job_quickly_and_cleans_up(clip, tmp_pat
     assert telegram.sent("sendVideo") == []
     assert telegram.texts()[-1] == said("failed")  # the user is told to send it again
     assert list(workdir.iterdir()) == []
+
+
+# -- The bot's profile in Telegram: menu, description, picture ------------------
+def publish(telegram):
+    """What the bot does to its Telegram profile each time it starts."""
+
+    async def scenario():
+        async with running_bot(telegram) as app:
+            await bot.publish_profile(app)
+
+    asyncio.run(scenario())
+
+
+def menu(lang):
+    return [{"command": name, "description": said(f"cmd_{name}", lang)}
+            for name in ("start", "help", "language")]
+
+
+def changes(telegram):
+    return [name for name, _ in telegram.calls if name.startswith("setMy")]
+
+
+def test_the_menu_and_description_are_arabic_for_everyone_by_default():
+    telegram = FakeTelegram()
+
+    publish(telegram)
+
+    assert telegram.profile["commands"][""] == menu("ar")
+    assert telegram.profile["description"][""] == said("description", "ar")
+    assert telegram.profile["about"][""] == said("about", "ar")
+    assert "ar" not in telegram.profile["commands"]  # Arabic is the default, not an extra
+
+
+@pytest.mark.parametrize("code", ["ru", "kk", "ky", "fr", "en"])
+def test_people_whose_telegram_is_in_another_language_see_their_own_wording(code):
+    telegram = FakeTelegram()
+
+    publish(telegram)
+
+    assert telegram.profile["commands"][code] == menu(code)
+    assert telegram.profile["description"][code] == said("description", code)
+    assert telegram.profile["about"][code] == said("about", code)
+
+
+def test_a_profile_that_is_already_up_to_date_is_not_sent_again():
+    telegram = FakeTelegram()
+    publish(telegram)
+    telegram.calls.clear()
+
+    publish(telegram)
+
+    assert changes(telegram) == []
+
+
+def test_only_wording_that_changed_is_sent_again():
+    telegram = FakeTelegram()
+    publish(telegram)
+    telegram.profile["description"]["fr"] = "old wording"
+    telegram.calls.clear()
+
+    publish(telegram)
+
+    assert changes(telegram) == ["setMyDescription"]
+    assert telegram.profile["description"]["fr"] == said("description", "fr")
+
+
+def test_a_bot_without_a_picture_gets_the_scissors_picture():
+    telegram = FakeTelegram()
+
+    publish(telegram)
+
+    assert telegram.pictures == [bot.PROFILE_PHOTO.read_bytes()]
+
+
+def test_the_scissors_picture_is_a_square_jpeg():
+    found = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
+         "-of", "csv=p=0", str(bot.PROFILE_PHOTO)],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+    assert found == "mjpeg,640,640"
+
+
+def test_a_picture_the_bot_already_has_is_left_alone():
+    telegram = FakeTelegram()
+    telegram.pictures_already_set = 1
+
+    publish(telegram)
+
+    assert telegram.pictures == []
+
+
+def test_the_bot_still_starts_when_telegram_refuses_a_profile_change(caplog):
+    telegram = FakeTelegram()
+    telegram.failures["getMyCommands"] = [too_many_requests()]
+
+    with caplog.at_level(logging.WARNING, logger="videocutterbot"):
+        publish(telegram)  # must not raise
+
+    assert "profile" in caplog.text
+    assert len(telegram.pictures) == 1  # the picture does not wait for the wording
+
+
+def test_the_bot_still_starts_when_the_picture_file_is_missing(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(bot, "PROFILE_PHOTO", tmp_path / "missing.jpg")
+    telegram = FakeTelegram()
+
+    with caplog.at_level(logging.WARNING, logger="videocutterbot"):
+        publish(telegram)  # must not raise
+
+    assert telegram.pictures == []
+    assert telegram.profile["commands"][""] == menu("ar")
+
+
+def test_the_profile_is_published_each_time_the_bot_starts():
+    app = bot.build_application("123456:TEST-TOKEN", request=FakeTelegram())
+
+    assert app.post_init is bot.publish_profile
 
 
 def test_working_folders_left_by_a_crash_are_removed_at_startup(tmp_path, monkeypatch):

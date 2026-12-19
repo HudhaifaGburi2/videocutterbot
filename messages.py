@@ -47,7 +47,7 @@ TEXTS = {
         "failed": "Sorry, I couldn't cut this video. Please send it again, or try a different file.",
         "starting": "Starting…",
         "downloading": "Downloading…",
-        "cutting": "Cutting… {percent}%",
+        "cutting": "✂️ Cutting… {percent}%",
         "sending": "Sending part {number} of {total}…",
         "unsupported": (
             "I can't work with this kind of video. "
@@ -64,6 +64,17 @@ TEXTS = {
         "caption": "Part {number}/{total}",
         "custom_button": "Custom length",
         "seconds": "{n}s",
+        # Telegram's command menu and the bot's profile (see publish_profile).
+        "cmd_start": "Start the bot",
+        "cmd_help": "How it works",
+        "cmd_language": "Change the language",
+        "description": (
+            "✂️ I cut a video into parts short enough for WhatsApp Status and for Instagram, "
+            "Snapchat and Facebook stories.\n\n"
+            "Send me a video (up to {max_mb} MB), choose the part length, and I'll send the "
+            "parts back in order, ready to post."
+        ),
+        "about": "✂️ I cut videos into parts for WhatsApp Status and other stories.",
     },
     "ar": {
         "help": (
@@ -87,7 +98,7 @@ TEXTS = {
         "failed": "عذرًا، لم أتمكن من تقطيع هذا الفيديو. الرجاء إرساله مرة أخرى أو تجربة ملف آخر.",
         "starting": "جارٍ البدء…",
         "downloading": "جارٍ التنزيل…",
-        "cutting": "جارٍ التقطيع… {percent}%",
+        "cutting": "✂️ جارٍ التقطيع… {percent}%",
         "sending": "جارٍ إرسال الجزء {number} من {total}…",
         "unsupported": (
             "لا أستطيع التعامل مع هذا النوع من الفيديو. "
@@ -104,6 +115,15 @@ TEXTS = {
         "caption": "الجزء {number} من {total}",
         "custom_button": "مدة مخصصة",
         "seconds": "{n} ثانية",
+        "cmd_start": "تشغيل البوت",
+        "cmd_help": "طريقة الاستخدام",
+        "cmd_language": "تغيير اللغة",
+        "description": (
+            "✂️ أقطّع الفيديو إلى أجزاء قصيرة تناسب حالة واتساب وقصص إنستغرام وسناب شات وفيسبوك.\n\n"
+            "أرسل لي مقطع فيديو (حتى {max_mb} ميغابايت)، واختر مدة الجزء، "
+            "وسأعيد إليك الأجزاء بالترتيب جاهزة للنشر."
+        ),
+        "about": "✂️ أقطّع الفيديو إلى أجزاء تناسب حالة واتساب وغيرها من القصص.",
     },
     "ru": {
         "help": (
@@ -131,7 +151,7 @@ TEXTS = {
         ),
         "starting": "Начинаю…",
         "downloading": "Скачиваю…",
-        "cutting": "Режу… {percent}%",
+        "cutting": "✂️ Режу… {percent}%",
         "sending": "Отправляю часть {number} из {total}…",
         "unsupported": (
             "Я не могу работать с таким видео. "
@@ -148,6 +168,16 @@ TEXTS = {
         "caption": "Часть {number}/{total}",
         "custom_button": "Своя длина",
         "seconds": "{n} с",
+        "cmd_start": "Запустить бота",
+        "cmd_help": "Как это работает",
+        "cmd_language": "Сменить язык",
+        "description": (
+            "✂️ Я режу видео на короткие части, которые подходят для статусов WhatsApp "
+            "и историй в Instagram, Snapchat и Facebook.\n\n"
+            "Отправьте мне видео (до {max_mb} МБ), выберите длину части — "
+            "и я пришлю части по порядку, готовые к публикации."
+        ),
+        "about": "✂️ Режу видео на части для статусов WhatsApp и других историй.",
     },
     "kk": {
         "help": (
@@ -179,7 +209,7 @@ TEXTS = {
         ),
         "starting": "Бастап жатырмын…",
         "downloading": "Жүктеп алып жатырмын…",
-        "cutting": "Қиып жатырмын… {percent}%",
+        "cutting": "✂️ Қиып жатырмын… {percent}%",
         "sending": "Жіберіліп жатыр: {number}/{total} бөлік…",
         "unsupported": (
             "Мұндай видеомен жұмыс істей алмаймын. "
@@ -197,6 +227,16 @@ TEXTS = {
         "caption": "Бөлік {number}/{total}",
         "custom_button": "Басқа ұзақтық",
         "seconds": "{n} с",
+        "cmd_start": "Ботты іске қосу",
+        "cmd_help": "Қалай жұмыс істейді",
+        "cmd_language": "Тілді өзгерту",
+        "description": (
+            "✂️ Мен видеоны WhatsApp статусына және Instagram, Snapchat, Facebook "
+            "сторисіне сай қысқа бөліктерге қиямын.\n\n"
+            "Маған видео жіберіңіз ({max_mb} МБ-қа дейін), бөліктің ұзақтығын таңдаңыз — "
+            "бөліктерді ретімен, жариялауға дайын күйде қайтарамын."
+        ),
+        "about": "✂️ Видеоны WhatsApp статусына және басқа сториске арналған бөліктерге қиямын.",
     },
     "ky": {
         "help": (
@@ -226,7 +266,7 @@ TEXTS = {
         ),
         "starting": "Баштап жатам…",
         "downloading": "Жүктөп алып жатам…",
-        "cutting": "Кесип жатам… {percent}%",
+        "cutting": "✂️ Кесип жатам… {percent}%",
         "sending": "Жөнөтүлүп жатат: {number}/{total} бөлүк…",
         "unsupported": (
             "Мындай видео менен иштей албайм. "
@@ -244,6 +284,16 @@ TEXTS = {
         "caption": "Бөлүк {number}/{total}",
         "custom_button": "Башка узактык",
         "seconds": "{n} с",
+        "cmd_start": "Ботту иштетүү",
+        "cmd_help": "Кантип иштейт",
+        "cmd_language": "Тилди өзгөртүү",
+        "description": (
+            "✂️ Мен видеону WhatsApp статусуна жана Instagram, Snapchat, Facebook "
+            "сторисине ылайыктуу кыска бөлүктөргө кесем.\n\n"
+            "Мага видео жөнөтүңүз ({max_mb} МБга чейин), бөлүктүн узундугун тандаңыз — "
+            "бөлүктөрдү ирети менен, жарыялоого даяр кылып кайтарам."
+        ),
+        "about": "✂️ Видеону WhatsApp статусуна жана башка сториске ылайык бөлүктөргө кесем.",
     },
     "fr": {
         "help": (
@@ -277,7 +327,7 @@ TEXTS = {
         ),
         "starting": "Démarrage…",
         "downloading": "Téléchargement…",
-        "cutting": "Découpage… {percent} %",
+        "cutting": "✂️ Découpage… {percent} %",
         "sending": "Envoi de la partie {number} sur {total}…",
         "unsupported": (
             "Je ne peux pas traiter ce type de vidéo. "
@@ -294,6 +344,16 @@ TEXTS = {
         "caption": "Partie {number}/{total}",
         "custom_button": "Durée personnalisée",
         "seconds": "{n} s",
+        "cmd_start": "Démarrer le bot",
+        "cmd_help": "Mode d'emploi",
+        "cmd_language": "Changer de langue",
+        "description": (
+            "✂️ Je découpe une vidéo en parties assez courtes pour les statuts WhatsApp "
+            "et les stories Instagram, Snapchat et Facebook.\n\n"
+            "Envoyez-moi une vidéo (jusqu'à {max_mb} Mo), choisissez la durée d'une partie, "
+            "et je vous renvoie les parties dans l'ordre, prêtes à publier."
+        ),
+        "about": "✂️ Je découpe les vidéos en parties pour les statuts WhatsApp et les autres stories.",
     },
 }
 
