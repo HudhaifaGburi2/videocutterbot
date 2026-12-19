@@ -1,5 +1,26 @@
 """Presets and limits. Change the numbers here, nowhere else."""
 
+# Buttons offered for every video: (part length in seconds, label).
+# Status limits change now and then; check the app's trim screen if unsure.
+PRESETS = [
+    (30, "30s"),
+    (60, "60s – Instagram / Snapchat"),
+    (90, "90s – WhatsApp"),
+    (120, "120s – Facebook"),
+]
+
+# Range accepted when the user types a custom part length.
+MIN_CUSTOM_SECONDS = 5
+MAX_CUSTOM_SECONDS = 600
+
+# Telegram's cloud Bot API lets a bot download 20 MB and upload 50 MB per file.
+MAX_INPUT_BYTES = 20 * 1024 * 1024
+MAX_OUTPUT_BYTES = 50 * 1024 * 1024
+
+MAX_SOURCE_SECONDS = 15 * 60  # longest video accepted
+MAX_PARTS = 50                # most parts sent back for one video
+MAX_JOBS = 2                  # videos cut at the same time, across all users
+
 # Each part is this much shorter than the chosen limit, so container rounding
 # (audio frame padding, timestamp precision) can never push it over.
 SAFETY_MARGIN = 0.5
