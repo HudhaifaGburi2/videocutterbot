@@ -11,8 +11,12 @@ and other story apps, and sends the parts back in order.
 3. The bot replies with `Part 1/5`, `Part 2/5`, … ready to post.
 
 Each part is re-encoded to H.264 + AAC MP4 and is half a second shorter than
-the limit you chose, so the status app never trims it. Videos larger than 720p
-are scaled down to 720p.
+the limit you chose, so the status app never trims it. Cuts are frame-exact,
+and every part is checked against the limit before anything is sent. Videos
+larger than 720p are scaled down to 720p.
+
+It accepts the usual files (MP4, MOV, MKV, WebM, AVI and others), including
+slideshows and a still picture with sound.
 
 ## Languages
 
@@ -47,7 +51,7 @@ The `-v` volume keeps users' language choices when the container is replaced.
 
 ## Limits
 
-- Videos up to **20 MB** and **15 minutes**. 20 MB is the most Telegram's
+- Videos up to **20 MB**, **15 minutes** and 4K. 20 MB is the most Telegram's
   cloud Bot API lets a bot download.
 - At most 50 parts per video, one video per user at a time, two videos being
   cut at once.

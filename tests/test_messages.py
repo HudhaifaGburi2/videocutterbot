@@ -59,7 +59,10 @@ def test_kazakh_and_kyrgyz_catalogs_are_not_swapped_or_copied_from_russian():
 def test_text_fills_in_values():
     assert text("en", "caption", number=2, total=5) == "Part 2/5"
     assert text("ar", "caption", number=2, total=5) == "الجزء 2 من 5"
-    assert text("fr", "cutting", number=1, total=3) == "Découpage de la partie 1 sur 3…"
+    assert text("fr", "sending", number=1, total=3) == "Envoi de la partie 1 sur 3…"
+    assert text("en", "cutting", percent=40) == "Cutting… 40%"
+    assert text("ar", "cutting", percent=40) == "جارٍ التقطيع… 40%"
+    assert "MP4" in text("ru", "unsupported")
 
 
 def test_text_ignores_values_a_message_does_not_use():

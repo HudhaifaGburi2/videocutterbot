@@ -47,7 +47,12 @@ TEXTS = {
         "failed": "Sorry, I couldn't cut this video. Please send it again, or try a different file.",
         "starting": "Starting…",
         "downloading": "Downloading…",
-        "cutting": "Cutting part {number} of {total}…",
+        "cutting": "Cutting… {percent}%",
+        "sending": "Sending part {number} of {total}…",
+        "unsupported": (
+            "I can't work with this kind of video. "
+            "Please send an ordinary video file; MP4 works best."
+        ),
         "already_fits": (
             "This video is {duration} s long, so it already fits {limit} s. Nothing to cut."
         ),
@@ -82,7 +87,12 @@ TEXTS = {
         "failed": "عذرًا، لم أتمكن من تقطيع هذا الفيديو. الرجاء إرساله مرة أخرى أو تجربة ملف آخر.",
         "starting": "جارٍ البدء…",
         "downloading": "جارٍ التنزيل…",
-        "cutting": "جارٍ تقطيع الجزء {number} من {total}…",
+        "cutting": "جارٍ التقطيع… {percent}%",
+        "sending": "جارٍ إرسال الجزء {number} من {total}…",
+        "unsupported": (
+            "لا أستطيع التعامل مع هذا النوع من الفيديو. "
+            "الرجاء إرسال ملف فيديو عادي، ويُفضَّل أن يكون بصيغة MP4."
+        ),
         "already_fits": (
             "مدة هذا الفيديو {duration} ث، وهي ضمن حد {limit} ث أصلًا. لا حاجة إلى التقطيع."
         ),
@@ -121,7 +131,12 @@ TEXTS = {
         ),
         "starting": "Начинаю…",
         "downloading": "Скачиваю…",
-        "cutting": "Режу часть {number} из {total}…",
+        "cutting": "Режу… {percent}%",
+        "sending": "Отправляю часть {number} из {total}…",
+        "unsupported": (
+            "Я не могу работать с таким видео. "
+            "Пожалуйста, отправьте обычный видеофайл, лучше всего MP4."
+        ),
         "already_fits": (
             "Это видео длится {duration} с и уже укладывается в {limit} с. Резать не нужно."
         ),
@@ -164,7 +179,12 @@ TEXTS = {
         ),
         "starting": "Бастап жатырмын…",
         "downloading": "Жүктеп алып жатырмын…",
-        "cutting": "Қиылып жатыр: {number}/{total} бөлік…",
+        "cutting": "Қиып жатырмын… {percent}%",
+        "sending": "Жіберіліп жатыр: {number}/{total} бөлік…",
+        "unsupported": (
+            "Мұндай видеомен жұмыс істей алмаймын. "
+            "Кәдімгі видеофайл жіберіңіз, ең дұрысы — MP4."
+        ),
         "already_fits": (
             "Бұл видеоның ұзақтығы {duration} с, ол {limit} с шегіне онсыз да сыяды. "
             "Қиюдың қажеті жоқ."
@@ -206,7 +226,12 @@ TEXTS = {
         ),
         "starting": "Баштап жатам…",
         "downloading": "Жүктөп алып жатам…",
-        "cutting": "Кесилип жатат: {number}/{total} бөлүк…",
+        "cutting": "Кесип жатам… {percent}%",
+        "sending": "Жөнөтүлүп жатат: {number}/{total} бөлүк…",
+        "unsupported": (
+            "Мындай видео менен иштей албайм. "
+            "Кадимки видеофайл жөнөтүңүз, эң жакшысы — MP4."
+        ),
         "already_fits": (
             "Бул видеонун узактыгы {duration} с, ал {limit} с чегине ансыз деле батат. "
             "Кесүүнүн кереги жок."
@@ -252,7 +277,12 @@ TEXTS = {
         ),
         "starting": "Démarrage…",
         "downloading": "Téléchargement…",
-        "cutting": "Découpage de la partie {number} sur {total}…",
+        "cutting": "Découpage… {percent} %",
+        "sending": "Envoi de la partie {number} sur {total}…",
+        "unsupported": (
+            "Je ne peux pas traiter ce type de vidéo. "
+            "Veuillez envoyer un fichier vidéo ordinaire, de préférence en MP4."
+        ),
         "already_fits": (
             "Cette vidéo dure {duration} s et tient déjà dans {limit} s. Rien à découper."
         ),

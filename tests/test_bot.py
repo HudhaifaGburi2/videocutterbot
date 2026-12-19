@@ -3,7 +3,10 @@
 import asyncio
 import logging
 import shutil
+import sys
 import tempfile
+import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -171,7 +174,8 @@ def test_progress_and_parts_come_in_the_chosen_language(code, clip):
     texts = telegram.texts()
     assert said("ask_length", code) in texts
     assert said("downloading", code) in texts
-    assert said("cutting", code, number=2, total=3) in texts
+    assert said("cutting", code, percent=0) in texts
+    assert said("sending", code, number=2, total=3) in texts
     assert texts[-1] == said("done", code, total=3, limit=5)
 
 
@@ -366,17 +370,16 @@ def test_flood_control_is_waited_out_and_the_part_still_arrives(clip):
     assert len(telegram.videos) == 3
 
 
-def test_a_broken_video_gets_an_apology_and_frees_the_user(tmp_path):
+def test_a_broken_video_gets_an_apology(tmp_path):
     broken = tmp_path / "broken.mp4"
     broken.write_bytes(b"\x00" * 4096)
     telegram = FakeTelegram(files={"clip": broken})
     video = video_message("clip")
 
-    still_busy = converse(telegram, video, button_press("cut:60", on=video))
+    converse(telegram, video, button_press("cut:60", on=video))  # returns once the user is free
 
     assert telegram.texts()[-1] == said("failed")
     assert telegram.sent("sendVideo") == []
-    assert still_busy == set()
 
 
 def test_telegram_refusing_the_download_as_too_big_is_explained(clip):
@@ -424,14 +427,182 @@ def test_a_message_that_is_not_a_video_gets_a_hint():
     assert telegram.texts()[0] == said("hint")
 
 
-def test_a_video_posted_in_a_group_is_left_alone():
+def test_a_command_the_bot_does_not_know_gets_a_hint():
     telegram = FakeTelegram()
-    update = video_message()
+
+    converse(telegram, text_message("/cancel"))
+
+    assert telegram.texts()[0] == said("hint")
+
+
+@pytest.mark.parametrize("make_update", [video_message, lambda: text_message("/start")])
+def test_videos_and_commands_in_a_group_are_left_alone(make_update):
+    telegram = FakeTelegram()
+    update = make_update()
     update["message"]["chat"] = {"id": -100, "type": "supergroup", "title": "Friends"}
 
     converse(telegram, update)
 
     assert telegram.calls == [("getMe", {})]
+
+
+def test_the_percentage_done_is_shown_while_cutting(clip, monkeypatch):
+    monkeypatch.setattr(bot, "PROGRESS_SECONDS", 0)  # show every update, not one per few seconds
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    converse(telegram, video, button_press("cut:5", on=video))
+
+    shown = [said("cutting", percent=percent) for percent in range(1, 100)]
+    assert any(line in shown for line in telegram.texts())
+
+
+def test_every_part_is_checked_against_the_limit_before_anything_is_sent(clip, monkeypatch):
+    # A plan that breaks the limit must never reach the user as "done".
+    monkeypatch.setattr(bot, "plan_parts", lambda duration, limit: [(0.0, 6.0), (6.0, 4.0)])
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    converse(telegram, video, button_press("cut:5", on=video))
+
+    assert telegram.sent("sendVideo") == []
+    assert telegram.texts()[-1] == said("failed")
+
+
+def test_a_video_with_an_enormous_picture_is_refused(clip, monkeypatch):
+    monkeypatch.setattr(bot, "MAX_PIXELS", 640 * 360 - 1)  # the clip is 640x360
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    converse(telegram, video, button_press("cut:5", on=video))
+
+    assert telegram.sent("sendVideo") == []
+    assert telegram.texts()[-1] == said("unsupported")
+
+
+def test_a_job_that_takes_too_long_is_stopped_with_an_apology(clip, monkeypatch):
+    monkeypatch.setattr(bot, "JOB_TIMEOUT", 0.2)
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    converse(telegram, video, button_press("cut:5", on=video))
+
+    assert telegram.sent("sendVideo") == []
+    assert telegram.texts()[-1] == said("failed")
+
+
+def test_a_newer_video_cancels_a_custom_length_still_waiting_for_an_older_one(clip):
+    telegram = FakeTelegram(files={"older": clip, "newer": clip})
+    older = video_message("older", message_id=10)
+    newer = video_message("newer", message_id=12)
+
+    converse(
+        telegram,
+        older,
+        button_press("cut:custom", on=older),
+        newer,
+        button_press("cut:5", on=newer, keyboard_message_id=13),
+        text_message("6"),  # must not start a job on the older video
+    )
+
+    assert [call["file_id"] for call in telegram.sent("getFile")] == ["newer"]
+    assert said("hint") in telegram.texts()
+    assert len(telegram.sent("sendVideo")) == 3
+
+
+def test_only_two_videos_are_cut_at_once_and_the_third_waits_its_turn(clip, monkeypatch):
+    telegram = FakeTelegram(files={"clip": clip})
+    running = peak = 0
+    real_cut = bot.cut_parts
+
+    async def counted(*args, **kwargs):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        try:
+            return await real_cut(*args, **kwargs)
+        finally:
+            running -= 1
+
+    monkeypatch.setattr(bot, "cut_parts", counted)
+    updates = []
+    for user in (5, 6, 7):
+        video = video_message("clip", user=user)
+        updates += [video, button_press("cut:5", on=video, user=user)]
+
+    converse(telegram, *updates)
+
+    assert peak == 2
+    assert telegram.texts().count(said("queued")) == 1
+    assert Counter(u["chat_id"] for u in telegram.sent("sendVideo")) == {5: 3, 6: 3, 7: 3}
+
+
+def test_uploads_wait_long_enough_for_telegram_to_accept_a_big_part(clip):
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    converse(telegram, video, button_press("cut:5", on=video))
+
+    waits = [t["read_timeout"] for method, t in telegram.timeouts if method == "sendVideo"]
+    assert len(waits) == 3 and all(wait >= 120 for wait in waits)
+
+
+def test_stopping_the_bot_ends_a_running_job_quickly_and_cleans_up(clip, tmp_path, monkeypatch):
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(workdir))
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    async def scenario():
+        async with running_bot(telegram) as app:
+            await deliver(app, video)
+            await deliver(app, button_press("cut:5", on=video))
+            async with asyncio.timeout(30):
+                while said("cutting", percent=0) not in telegram.texts():
+                    await asyncio.sleep(0.01)
+            began = time.monotonic()
+            await bot.cancel_jobs(app)
+            return time.monotonic() - began, set(app.bot_data["busy"])
+
+    took, still_busy = asyncio.run(scenario())
+
+    assert took < 5
+    assert still_busy == set()
+    assert telegram.sent("sendVideo") == []
+    assert telegram.texts()[-1] == said("failed")  # the user is told to send it again
+    assert list(workdir.iterdir()) == []
+
+
+def test_working_folders_left_by_a_crash_are_removed_at_startup(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    leftover = tmp_path / "videocutter-abc123"
+    leftover.mkdir()
+    (leftover / "source").write_bytes(b"x" * 10)
+    unrelated = tmp_path / "something-else"
+    unrelated.mkdir()
+
+    bot.sweep_workdirs()
+
+    assert not leftover.exists()
+    assert unrelated.exists()
+
+
+def test_the_bot_token_never_reaches_the_log():
+    token = "123456:SECRET-TOKEN"
+    formatter = bot.RedactingFormatter("%(levelname)s %(message)s", token)
+    try:
+        raise InvalidToken(f"The token `{token}` was rejected by the server.")
+    except InvalidToken:
+        record = logging.LogRecord(
+            "telegram.ext", logging.ERROR, __file__, 1, "request to bot%s failed", (token,),
+            sys.exc_info(),
+        )
+
+    line = formatter.format(record)
+
+    assert token not in line
+    assert "request to bot" in line and "was rejected by the server" in line
 
 
 def test_working_files_are_deleted_when_the_job_ends(clip, tmp_path, monkeypatch):
@@ -489,12 +660,50 @@ def test_a_token_telegram_rejects_exits_with_a_clear_message(monkeypatch, tmp_pa
             raise InvalidToken("The token was rejected by the server.")
 
     monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
+    monkeypatch.setattr(bot, "setup_logging", lambda token: None)
+    monkeypatch.setattr(bot, "sweep_workdirs", lambda: None)
     monkeypatch.setattr(bot, "STATE_FILE", tmp_path / "data" / "state.pickle")
     monkeypatch.setattr(bot, "build_application", lambda token, **_kwargs: RejectedByTelegram())
     monkeypatch.setenv("BOT_TOKEN", "123456:WRONG-TOKEN")
 
     with pytest.raises(SystemExit, match="Telegram rejected BOT_TOKEN"):
         bot.main()
+
+
+def test_starting_hides_the_token_from_logs_and_clears_old_working_folders(monkeypatch, tmp_path):
+    prepared = []
+
+    class Running:
+        def run_polling(self, **_kwargs):
+            prepared.append("polling")
+
+    monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
+    monkeypatch.setattr(bot, "setup_logging", lambda token: prepared.append(("logging", token)))
+    monkeypatch.setattr(bot, "sweep_workdirs", lambda: prepared.append("sweep"))
+    monkeypatch.setattr(bot, "STATE_FILE", tmp_path / "data" / "state.pickle")
+    monkeypatch.setattr(bot, "build_application", lambda token, **_kwargs: Running())
+    monkeypatch.setenv("BOT_TOKEN", "123456:TEST-TOKEN")
+
+    bot.main()
+
+    assert prepared == [("logging", "123456:TEST-TOKEN"), "sweep", "polling"]
+
+
+def test_logging_setup_installs_the_token_hiding_formatter():
+    root = logging.getLogger()
+    before = list(root.handlers)
+    level = root.level
+    try:
+        bot.setup_logging("123456:SECRET-TOKEN")
+        added = [handler for handler in root.handlers if handler not in before]
+        assert len(added) == 1
+        assert isinstance(added[0].formatter, bot.RedactingFormatter)
+        assert logging.getLogger("httpx").level == logging.WARNING  # its URLs hold the token
+    finally:
+        for handler in root.handlers[:]:
+            if handler not in before:
+                root.removeHandler(handler)
+        root.setLevel(level)
 
 
 def test_starting_keeps_language_choices_in_a_file_whose_folder_it_creates(monkeypatch, tmp_path):
@@ -509,6 +718,8 @@ def test_starting_keeps_language_choices_in_a_file_whose_folder_it_creates(monke
         return Running()
 
     monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
+    monkeypatch.setattr(bot, "setup_logging", lambda token: None)
+    monkeypatch.setattr(bot, "sweep_workdirs", lambda: None)
     monkeypatch.setattr(bot, "STATE_FILE", tmp_path / "data" / "state.pickle")
     monkeypatch.setattr(bot, "build_application", build)
     monkeypatch.setenv("BOT_TOKEN", "123456:TEST-TOKEN")

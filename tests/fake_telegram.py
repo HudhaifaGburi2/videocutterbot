@@ -12,9 +12,8 @@ from pathlib import Path
 from telegram import Update
 from telegram.request import BaseRequest
 
-from bot import build_application
+from bot import build_application, cancel_jobs
 
-USER = {"id": 5, "is_bot": False, "first_name": "Tester"}
 CHAT = {"id": 5, "type": "private"}
 BOT_USER = {"id": 999, "is_bot": True, "first_name": "Cutter", "username": "cutter_bot"}
 DATE = 1_800_000_000
@@ -26,6 +25,7 @@ class FakeTelegram(BaseRequest):
         self.calls = []                 # (api method, parameters) in order
         self.videos = []                # bytes of every uploaded video, in order
         self.failures = {}              # api method -> [(http status, body dict), ...]
+        self.timeouts = []              # (api method, timeouts the bot asked for)
         self._next_message_id = 100
 
     # -- BaseRequest interface -------------------------------------------------
@@ -47,6 +47,7 @@ class FakeTelegram(BaseRequest):
         api_method = url.rsplit("/", 1)[-1]
         params = dict(request_data.parameters) if request_data else {}
         self.calls.append((api_method, params))
+        self.timeouts.append((api_method, _timeouts))
 
         queued = self.failures.get(api_method)
         if queued:
@@ -62,7 +63,7 @@ class FakeTelegram(BaseRequest):
         return {
             "message_id": self._next_message_id,
             "date": DATE,
-            "chat": CHAT,
+            "chat": {"id": params.get("chat_id", CHAT["id"]), "type": "private"},
             "from": BOT_USER,
             **extra,
         }
@@ -77,7 +78,7 @@ class FakeTelegram(BaseRequest):
         return {
             "message_id": params["message_id"],
             "date": DATE,
-            "chat": CHAT,
+            "chat": {"id": params.get("chat_id", CHAT["id"]), "type": "private"},
             "from": BOT_USER,
             "text": params["text"],
         }
@@ -144,16 +145,25 @@ def _update(**content):
     return {"update_id": next(_update_ids), **content}
 
 
-def _incoming(message_id, **content):
-    return {"message_id": message_id, "date": DATE, "chat": CHAT, "from": USER, **content}
+def _person(user):
+    return {"id": user, "is_bot": False, "first_name": f"Tester{user}"}
 
 
-def video_message(file_id="clip", *, message_id=10, size=1_000_000, duration=10):
+def _chat(user):
+    return {"id": user, "type": "private"}
+
+
+def _incoming(message_id, user=5, **content):
+    return {"message_id": message_id, "date": DATE, "chat": _chat(user), "from": _person(user),
+            **content}
+
+
+def video_message(file_id="clip", *, message_id=10, size=1_000_000, duration=10, user=5):
     video = {"file_id": file_id, "file_unique_id": f"u-{file_id}", "width": 640, "height": 360,
              "duration": duration}
     if size is not None:
         video["file_size"] = size
-    return _update(message=_incoming(message_id, video=video))
+    return _update(message=_incoming(message_id, user, video=video))
 
 
 def document_message(file_id="clip", *, message_id=10, size=1_000_000, mime_type="video/mp4"):
@@ -162,20 +172,20 @@ def document_message(file_id="clip", *, message_id=10, size=1_000_000, mime_type
     return _update(message=_incoming(message_id, document=document))
 
 
-def text_message(text, *, message_id=20):
+def text_message(text, *, message_id=20, user=5):
     content = {"text": text}
     if text.startswith("/"):
         content["entities"] = [{"type": "bot_command", "offset": 0, "length": len(text)}]
-    return _update(message=_incoming(message_id, **content))
+    return _update(message=_incoming(message_id, user, **content))
 
 
-def button_press(data, *, on=None, keyboard_message_id=11):
+def button_press(data, *, on=None, keyboard_message_id=11, user=5):
     """The user taps a button under the bot's reply to the update `on`."""
-    keyboard_message = {"message_id": keyboard_message_id, "date": DATE, "chat": CHAT,
+    keyboard_message = {"message_id": keyboard_message_id, "date": DATE, "chat": _chat(user),
                         "from": BOT_USER, "text": "How long should each part be?"}
     if on is not None:
         keyboard_message["reply_to_message"] = on["message"]
-    return _update(callback_query={"id": "cb", "from": USER, "chat_instance": "ci",
+    return _update(callback_query={"id": "cb", "from": _person(user), "chat_instance": "ci",
                                    "data": data, "message": keyboard_message})
 
 
@@ -189,6 +199,7 @@ async def running_bot(telegram, state_file=None):
         yield app
     finally:
         await app.stop()
+        await cancel_jobs(app)  # what run_polling does after stopping
         await app.shutdown()
 
 
