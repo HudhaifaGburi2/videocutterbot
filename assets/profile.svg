@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 640 640" width="640" height="640">
+  <!-- Scissors cutting a film strip. Source of profile.jpg (this square) and of
+       description.jpg (the same drawing seen through viewBox="-249 0 1138 640"). -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#29b6f6"/>
+      <stop offset="1" stop-color="#1565c0"/>
+    </linearGradient>
+    <pattern id="holes" x="16" y="-60" width="46" height="104" patternUnits="userSpaceOnUse">
+      <rect width="24" height="16" rx="4" fill="#ffffff"/>
+    </pattern>
+    <pattern id="frames" x="16" y="-32" width="396" height="64" patternUnits="userSpaceOnUse">
+      <rect x="0" width="116" height="64" rx="6" fill="#ffca28"/>
+      <rect x="132" width="116" height="64" rx="6" fill="#ff7043"/>
+      <rect x="264" width="116" height="64" rx="6" fill="#66bb6a"/>
+    </pattern>
+    <g id="piece">
+      <!-- one cut piece of film, drawn from its cut end outwards -->
+      <rect x="0" y="-72" width="760" height="144" rx="6" fill="#1c2733"/>
+      <rect x="16" y="-60" width="744" height="16" fill="url(#holes)"/>
+      <rect x="16" y="44" width="744" height="16" fill="url(#holes)"/>
+      <rect x="16" y="-32" width="744" height="64" fill="url(#frames)"/>
+    </g>
+    <g id="half">
+      <!-- one half of the scissors: pivot at 0,0, blade pointing up -->
+      <path d="M -6 30 L 26 150" stroke="#e53935" stroke-width="22" stroke-linecap="round" fill="none"/>
+      <circle cx="34" cy="172" r="42" fill="none" stroke="#e53935" stroke-width="22"/>
+      <path d="M -15 34 L -15 -70 Q -10 -170 4 -214 Q 17 -170 17 -70 L 17 34 Z"
+            fill="#eceff1" stroke="#90a4ae" stroke-width="5" stroke-linejoin="round"/>
+    </g>
+  </defs>
+
+  <rect x="-320" y="0" width="1280" height="640" fill="url(#sky)"/>
+
+  <!-- kept inside the circle Telegram crops profile pictures to -->
+  <g transform="translate(320 320) scale(0.9) translate(-320 -350)">
+    <!-- the film, cut in the middle, the two pieces falling slightly apart -->
+    <use xlink:href="#piece" transform="translate(338 196) rotate(5)"/>
+    <use xlink:href="#piece" transform="translate(302 196) rotate(-5) scale(-1 1)"/>
+
+    <!-- the scissors, open, coming up through the cut -->
+    <g transform="translate(320 400)">
+      <use xlink:href="#half" transform="rotate(-17)"/>
+      <use xlink:href="#half" transform="rotate(17) scale(-1 1)"/>
+      <circle r="13" fill="#455a64"/>
+      <circle r="5" fill="#cfd8dc"/>
+    </g>
+  </g>
+</svg>

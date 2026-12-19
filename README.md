@@ -27,6 +27,18 @@ buttons, and the choice is remembered per user (in `data/state.pickle`).
 All wording lives in `messages.py`. The default language is `DEFAULT_LANGUAGE`
 in `config.py`.
 
+## Profile in Telegram
+
+Each time it starts, the bot sets its command menu (`/start`, `/help`,
+`/language`), its description and its short "about" text: in Arabic for
+everyone, and in the other five languages for people whose Telegram app uses
+one of them. If the bot has no profile picture yet, it also gets
+`assets/profile.jpg` (scissors cutting a film strip).
+
+The picture Telegram shows above the description in an empty chat cannot be
+set by a bot. To add it, open @BotFather → `/mybots` → your bot → Edit Bot →
+Edit Description Picture, and upload `assets/description.jpg`.
+
 ## Run it
 
 You need Python 3.11+, `ffmpeg`, and a bot token from
@@ -77,3 +89,4 @@ fake Telegram server, so they need no token and no network.
 - `cutter.py` – split maths, `ffprobe` and `ffmpeg` calls
 - `messages.py` – everything the bot says, in all six languages
 - `config.py` – presets, limits and the default language
+- `assets/` – the bot's pictures (`profile.svg` is the drawing they are made from)

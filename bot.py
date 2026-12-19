@@ -11,7 +11,14 @@ import time
 from pathlib import Path
 
 from dotenv import load_dotenv
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyParameters, Update
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputProfilePhotoStatic,
+    ReplyParameters,
+    Update,
+)
 from telegram.error import BadRequest, InvalidToken, RetryAfter, TelegramError
 from telegram.ext import (
     Application,
@@ -51,6 +58,12 @@ log = logging.getLogger("videocutterbot")
 
 # Each user's chosen language is kept here so it survives a restart.
 STATE_FILE = Path(__file__).with_name("data") / "state.pickle"
+
+# The commands in Telegram's menu; "cmd_<name>" in the catalog describes each.
+MENU = ("start", "help", "language")
+
+# Scissors cutting a film strip: given to the bot if it has no picture yet.
+PROFILE_PHOTO = Path(__file__).with_name("assets") / "profile.jpg"
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 WORKDIR_PREFIX = "videocutter-"
@@ -380,6 +393,44 @@ async def send_part(bot, chat_id, path: Path, info: VideoInfo, caption: str, nam
             await asyncio.sleep(_seconds(err.retry_after) + 1)
 
 
+# -- The bot's profile in Telegram ----------------------------------------------
+async def publish_profile(app: Application) -> None:
+    """Keep the bot's command menu, description and picture in Telegram current.
+
+    Everyone sees DEFAULT_LANGUAGE, except people whose Telegram app is set to
+    one of the bot's other languages, who see their own. A failure is logged
+    and never stops the bot from starting.
+    """
+    for step in (_publish_wording, _publish_picture):
+        try:
+            await step(app.bot)
+        except (TelegramError, OSError) as err:
+            log.warning("Could not update the bot's profile: %s", err)
+
+
+async def _publish_wording(bot) -> None:
+    for lang in LANGUAGES:
+        code = None if lang == DEFAULT_LANGUAGE else lang  # None: for everyone else
+        # Telegram limits how often these may change, so send only what differs.
+        commands = [BotCommand(name, tr(lang, f"cmd_{name}")) for name in MENU]
+        if list(await bot.get_my_commands(language_code=code)) != commands:
+            await bot.set_my_commands(commands, language_code=code)
+        description = tr(lang, "description")
+        if (await bot.get_my_description(language_code=code)).description != description:
+            await bot.set_my_description(description, language_code=code)
+        about = tr(lang, "about")
+        if (await bot.get_my_short_description(language_code=code)).short_description != about:
+            await bot.set_my_short_description(about, language_code=code)
+
+
+async def _publish_picture(bot) -> None:
+    """Give the bot the scissors picture, unless it already has a picture."""
+    if (await bot.get_user_profile_photos(bot.id, limit=1)).total_count:
+        return
+    with PROFILE_PHOTO.open("rb") as picture:
+        await bot.set_my_profile_photo(InputProfilePhotoStatic(picture))
+
+
 # -- Wiring ---------------------------------------------------------------------
 def build_application(token: str, request=None, state_file=None) -> Application:
     """Create the bot.
@@ -387,7 +438,7 @@ def build_application(token: str, request=None, state_file=None) -> Application:
     `request` swaps the HTTP transport (used by the tests). `state_file` is
     where language choices are saved; without it they last until a restart.
     """
-    builder = ApplicationBuilder().token(token).post_stop(cancel_jobs)
+    builder = ApplicationBuilder().token(token).post_init(publish_profile).post_stop(cancel_jobs)
     if request is None:
         builder = builder.read_timeout(30).write_timeout(30).media_write_timeout(300)
     else:
