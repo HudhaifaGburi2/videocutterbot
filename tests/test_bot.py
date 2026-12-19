@@ -3,8 +3,10 @@
 import asyncio
 import shutil
 import tempfile
+from pathlib import Path
 
 import pytest
+from telegram.error import InvalidToken
 
 import bot
 from bot import check_upload, parse_seconds
@@ -305,7 +307,7 @@ def refuse_to_start(*_args, **_kwargs):
 
 
 def test_starting_without_a_token_exits_with_instructions(monkeypatch):
-    monkeypatch.setattr(bot, "load_dotenv", lambda: None)
+    monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
     monkeypatch.setattr(bot, "build_application", refuse_to_start)
     monkeypatch.delenv("BOT_TOKEN", raising=False)
 
@@ -313,13 +315,38 @@ def test_starting_without_a_token_exits_with_instructions(monkeypatch):
         bot.main()
 
 
+def test_only_the_env_file_next_to_the_bot_is_read(monkeypatch):
+    read = []
+    monkeypatch.setattr(bot, "load_dotenv", lambda *args: read.append(args))
+    monkeypatch.setattr(bot, "build_application", refuse_to_start)
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+
+    with pytest.raises(SystemExit):
+        bot.main()
+
+    assert read == [(Path(bot.__file__).with_name(".env"),)]
+
+
 def test_starting_without_ffmpeg_exits_naming_the_missing_tool(monkeypatch):
-    monkeypatch.setattr(bot, "load_dotenv", lambda: None)
+    monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
     monkeypatch.setattr(bot, "build_application", refuse_to_start)
     monkeypatch.setenv("BOT_TOKEN", "123456:TEST-TOKEN")
     monkeypatch.setattr(bot.shutil, "which", lambda tool: None)
 
     with pytest.raises(SystemExit, match="ffmpeg"):
+        bot.main()
+
+
+def test_a_token_telegram_rejects_exits_with_a_clear_message(monkeypatch):
+    class RejectedByTelegram:
+        def run_polling(self, **_kwargs):
+            raise InvalidToken("The token was rejected by the server.")
+
+    monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
+    monkeypatch.setattr(bot, "build_application", lambda token: RejectedByTelegram())
+    monkeypatch.setenv("BOT_TOKEN", "123456:WRONG-TOKEN")
+
+    with pytest.raises(SystemExit, match="Telegram rejected BOT_TOKEN"):
         bot.main()
 
 

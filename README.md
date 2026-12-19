@@ -1,1 +1,62 @@
 # videocutterbot
+
+A Telegram bot that cuts a video into parts short enough for WhatsApp Status
+and other story apps, and sends the parts back in order.
+
+## How it works
+
+1. Send the bot a video (as a video or as a file).
+2. Pick a part length: **30s**, **60s – Instagram / Snapchat**,
+   **90s – WhatsApp**, **120s – Facebook**, or **Custom length** (type the seconds).
+3. The bot replies with `Part 1/5`, `Part 2/5`, … ready to post.
+
+Each part is re-encoded to H.264 + AAC MP4 and is half a second shorter than
+the limit you chose, so the status app never trims it. Videos larger than 720p
+are scaled down to 720p.
+
+## Run it
+
+You need Python 3.11+, `ffmpeg`, and a bot token from
+[@BotFather](https://t.me/BotFather).
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env        # then put your token in .env
+.venv/bin/python bot.py
+```
+
+Or with Docker (ffmpeg is included in the image):
+
+```bash
+docker build -t videocutterbot .
+docker run -d --restart unless-stopped --env-file .env videocutterbot
+```
+
+## Limits
+
+- Videos up to **20 MB** and **15 minutes**. 20 MB is the most Telegram's
+  cloud Bot API lets a bot download.
+- At most 50 parts per video, one video per user at a time, two videos being
+  cut at once.
+- Private chats only; the bot ignores videos posted in groups.
+
+The part-length buttons and every limit are plain numbers in `config.py`.
+Status limits change from time to time, so check the app's trim screen if a
+preset looks out of date.
+
+## Tests
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
+```
+
+The tests cut real clips with ffmpeg and run the whole conversation against a
+fake Telegram server, so they need no token and no network.
+
+## Files
+
+- `bot.py` – Telegram handlers and the cutting job
+- `cutter.py` – split maths, `ffprobe` and `ffmpeg` calls
+- `config.py` – presets and limits

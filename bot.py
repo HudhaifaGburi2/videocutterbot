@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyParameters, Update
-from telegram.error import BadRequest, RetryAfter, TelegramError
+from telegram.error import BadRequest, InvalidToken, RetryAfter, TelegramError
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -300,7 +300,9 @@ def build_application(token: str, request=None) -> Application:
 
 
 def main() -> None:
-    load_dotenv()
+    # Only the .env beside this file: the default search also walks up through
+    # parent folders and could pick up some other project's token.
+    load_dotenv(Path(__file__).with_name(".env"))
     token = os.environ.get("BOT_TOKEN")
     if not token:
         raise SystemExit(
@@ -316,9 +318,14 @@ def main() -> None:
     # httpx logs every request URL at INFO, and those URLs contain the bot token.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    build_application(token).run_polling(
-        allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY]
-    )
+    try:
+        build_application(token).run_polling(
+            allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY]
+        )
+    except InvalidToken:
+        raise SystemExit(
+            "Telegram rejected BOT_TOKEN. Check the token in .env against @BotFather."
+        ) from None
 
 
 if __name__ == "__main__":
