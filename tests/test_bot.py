@@ -23,6 +23,7 @@ from fake_telegram import (
     file_too_big,
     jobs_finished,
     not_modified,
+    query_too_old,
     running_bot,
     text_message,
     too_many_requests,
@@ -198,6 +199,40 @@ def test_tapping_the_language_already_shown_is_harmless(caplog):
 
     assert caplog.records == []
     assert telegram.sent("sendMessage")[0]["text"] == said("help", "ar")
+
+
+# -- Buttons pressed while the bot was not running ------------------------------
+def test_a_language_button_pressed_while_the_bot_was_off_still_changes_the_language(caplog):
+    telegram = FakeTelegram()
+    telegram.failures["answerCallbackQuery"] = [query_too_old()]
+
+    with caplog.at_level(logging.ERROR):
+        converse(telegram, button_press("lang:en"), text_message("hello"))
+
+    assert telegram.texts() == [said("help", "en"), said("hint", "en")]
+    assert caplog.records == []
+
+
+def test_a_length_button_pressed_while_the_bot_was_off_still_cuts_the_video(clip, caplog):
+    telegram = FakeTelegram(files={"clip": clip})
+    telegram.failures["answerCallbackQuery"] = [query_too_old()]
+    video = video_message("clip")
+
+    with caplog.at_level(logging.ERROR):
+        converse(telegram, video, button_press("cut:5", on=video))
+
+    assert len(telegram.sent("sendVideo")) == 3
+    assert caplog.records == []
+
+
+def test_a_warning_that_can_no_longer_pop_up_is_sent_as_a_message_instead():
+    telegram = FakeTelegram()
+    telegram.failures["answerCallbackQuery"] = [query_too_old()]
+
+    converse(telegram, button_press("cut:60"))  # the video above the buttons is gone
+
+    assert telegram.texts() == [said("gone")]
+    assert telegram.sent("sendMessage")[0]["chat_id"] == 5
 
 
 def test_the_default_language_is_set_in_one_place(monkeypatch):

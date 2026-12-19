@@ -170,6 +170,13 @@ def not_modified():
                                 "content and reply markup of the message"}
 
 
+def query_too_old():
+    """What Telegram says when a button press waited too long to be acknowledged."""
+    return 400, {"ok": False, "error_code": 400,
+                 "description": "Bad Request: query is too old and response timeout expired "
+                                "or query ID is invalid"}
+
+
 def file_too_big():
     return 400, {"ok": False, "error_code": 400, "description": "Bad Request: file is too big"}
 

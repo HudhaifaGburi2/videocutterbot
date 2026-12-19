@@ -176,10 +176,24 @@ async def show_hint(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(tr(language_of(context), "hint"))
 
 
+async def acknowledge(query, alert: str | None = None) -> None:
+    """Stop the spinner on a pressed button, showing `alert` as a pop-up if given.
+
+    A press that waited too long, because the bot was not running, can no longer
+    be acknowledged. It is still carried out, and an alert is sent as a message.
+    """
+    try:
+        await query.answer(alert, show_alert=alert is not None)
+    except BadRequest as err:
+        log.info("A button press could not be acknowledged: %s", err)
+        if alert is not None:
+            await query.get_bot().send_message(query.from_user.id, alert)
+
+
 async def on_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     code = query.data.removeprefix("lang:")
-    await query.answer()
+    await acknowledge(query)
     if code not in LANGUAGES:  # not one of our buttons
         return
     context.user_data["lang"] = code
@@ -214,25 +228,25 @@ async def on_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     source = getattr(query.message, "reply_to_message", None)
     media = source and (source.video or source.document)
     if media is None:
-        await query.answer(tr(lang, "gone"), show_alert=True)
+        await acknowledge(query, tr(lang, "gone"))
         return
 
     choice = query.data.removeprefix("cut:")
     if choice == "custom":
         context.user_data["custom_file_id"] = media.file_id
-        await query.answer()
+        await acknowledge(query)
         await query.edit_message_text(tr(lang, "ask_custom"))
         return
 
     seconds = parse_seconds(choice)
     if seconds is None:  # not one of our buttons
-        await query.answer()
+        await acknowledge(query)
         return
     if not start_job(update, context, media.file_id, seconds, query.message):
-        await query.answer(tr(lang, "busy"), show_alert=True)
+        await acknowledge(query, tr(lang, "busy"))
         return
     context.user_data.pop("custom_file_id", None)
-    await query.answer()
+    await acknowledge(query)
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
