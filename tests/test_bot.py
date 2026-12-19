@@ -1,6 +1,7 @@
 """The bot's whole conversation, run against a fake Telegram server."""
 
 import asyncio
+import logging
 import shutil
 import tempfile
 from pathlib import Path
@@ -17,12 +18,14 @@ from fake_telegram import (
     document_message,
     file_too_big,
     jobs_finished,
+    not_modified,
     running_bot,
     text_message,
     too_many_requests,
     video_message,
 )
 from media import duration_of, make_clip
+from messages import LANGUAGES
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -30,6 +33,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 MB = 1024 * 1024
+CODES = ["ar", "ru", "kk", "ky", "fr", "en"]
 
 
 @pytest.fixture(scope="module")
@@ -38,17 +42,26 @@ def clip(tmp_path_factory):
     return make_clip(tmp_path_factory.mktemp("bot") / "clip.mp4")
 
 
-def converse(telegram, *updates):
+def converse(telegram, *updates, state_file=None):
     """Deliver the updates in order, then wait for any cutting job to end."""
 
     async def scenario():
-        async with running_bot(telegram) as app:
+        async with running_bot(telegram, state_file) as app:
             for update in updates:
                 await deliver(app, update)
             await jobs_finished(app)
             return set(app.bot_data["busy"])
 
     return asyncio.run(scenario())
+
+
+def said(key, lang="ar", **values):
+    """The catalog's wording of a message; Arabic unless a language is given."""
+    return bot.tr(lang, key, **values)
+
+
+def buttons_of(message):
+    return [button for row in message["reply_markup"]["inline_keyboard"] for button in row]
 
 
 def save_videos(telegram, folder):
@@ -61,13 +74,17 @@ def save_videos(telegram, folder):
 
 
 # -- Small pure helpers ---------------------------------------------------------
-@pytest.mark.parametrize("text, seconds", [("45", 45), (" 45 ", 45), ("45s", 45), ("45 sec", 45),
-                                           ("5", 5), ("600", 600), ("٤٥", 45)])
+@pytest.mark.parametrize("text, seconds", [
+    ("45", 45), (" 45 ", 45), ("45s", 45), ("45 sec", 45), ("5", 5), ("600", 600),
+    ("٤٥", 45), ("45 ثانية", 45), ("٤٥ ث", 45), ("45 с", 45), ("45 сек.", 45),
+    ("45 секунд", 45), ("45 secondes", 45),
+])
 def test_part_length_is_read_from_what_the_user_typed(text, seconds):
     assert parse_seconds(text) == seconds
 
 
-@pytest.mark.parametrize("text", ["", "abc", "4", "601", "-30", "1.5", "45 minutes", "9" * 30])
+@pytest.mark.parametrize("text", ["", "abc", "4", "601", "-30", "1.5", "45 minutes", "45 мин",
+                                  "45 دقيقة", "9" * 30])
 def test_unusable_part_length_is_rejected(text):
     assert parse_seconds(text) is None
 
@@ -80,34 +97,147 @@ def test_upload_of_unknown_size_and_duration_is_allowed_through():
     assert check_upload(file_size=None, duration=None) is None
 
 
-def test_upload_over_20_mb_is_a_problem_naming_the_limit():
-    assert "20 MB" in check_upload(file_size=21 * MB, duration=60)
+def test_upload_over_20_mb_is_too_big():
+    assert check_upload(file_size=21 * MB, duration=60) == "too_big"
 
 
-def test_upload_over_15_minutes_is_a_problem_naming_the_limit():
-    assert "15 minutes" in check_upload(file_size=5 * MB, duration=16 * 60)
+def test_upload_over_15_minutes_is_too_long():
+    assert check_upload(file_size=5 * MB, duration=16 * 60) == "too_long"
 
 
-# -- Conversation ---------------------------------------------------------------
-def test_start_explains_how_to_use_the_bot():
+def test_messages_state_the_bots_real_limits():
+    assert "20 MB" in said("too_big", "en")
+    assert "15 minutes" in said("too_long", "en")
+    assert "between 5 and 600" in said("ask_custom", "en")
+    assert "20 MB and 15 minutes" in said("help", "en")
+
+
+# -- Language -------------------------------------------------------------------
+def test_the_bot_starts_in_arabic_and_offers_the_six_languages():
     telegram = FakeTelegram()
 
     converse(telegram, text_message("/start"))
 
-    assert "Send me a video" in telegram.texts()[0]
+    welcome = telegram.sent("sendMessage")[0]
+    assert welcome["text"] == said("help", "ar")
+    assert welcome["text"].startswith("أرسل لي مقطع فيديو")
+    assert [b["callback_data"] for b in buttons_of(welcome)] == [f"lang:{code}" for code in CODES]
+    assert [b["text"] for b in buttons_of(welcome)] == list(LANGUAGES.values())
 
 
+@pytest.mark.parametrize("command", ["/help", "/language"])
+def test_help_and_language_commands_show_the_same_welcome(command):
+    telegram = FakeTelegram()
+
+    converse(telegram, text_message(command))
+
+    welcome = telegram.sent("sendMessage")[0]
+    assert welcome["text"] == said("help", "ar")
+    assert len(buttons_of(welcome)) == 6
+
+
+def test_tapping_a_language_rewrites_the_welcome_in_it_and_keeps_the_buttons():
+    telegram = FakeTelegram()
+
+    converse(telegram, text_message("/start"), button_press("lang:en"))
+
+    rewritten = telegram.sent("editMessageText")[0]
+    assert rewritten["text"].startswith("Send me a video and choose how long each part should be.")
+    assert len(buttons_of(rewritten)) == 6
+
+
+def test_after_choosing_english_the_part_length_buttons_are_english(clip):
+    telegram = FakeTelegram()
+
+    converse(telegram, button_press("lang:en"), video_message())
+
+    question = telegram.sent("sendMessage")[0]
+    assert question["text"] == "How long should each part be?"
+    assert [b["text"] for b in buttons_of(question)] == [
+        "30s", "60s – Instagram / Snapchat", "90s – WhatsApp", "120s – Facebook", "Custom length",
+    ]
+
+
+@pytest.mark.parametrize("code", CODES)
+def test_progress_and_parts_come_in_the_chosen_language(code, clip):
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    converse(telegram, button_press(f"lang:{code}"), video, button_press("cut:5", on=video))
+
+    assert [u["caption"] for u in telegram.sent("sendVideo")] == [
+        said("caption", code, number=number, total=3) for number in (1, 2, 3)
+    ]
+    texts = telegram.texts()
+    assert said("ask_length", code) in texts
+    assert said("downloading", code) in texts
+    assert said("cutting", code, number=2, total=3) in texts
+    assert texts[-1] == said("done", code, total=3, limit=5)
+
+
+def test_an_unknown_language_button_changes_nothing():
+    telegram = FakeTelegram()
+
+    converse(telegram, button_press("lang:de"), text_message("/start"))
+
+    assert telegram.sent("editMessageText") == []
+    assert telegram.sent("sendMessage")[0]["text"] == said("help", "ar")
+
+
+def test_tapping_the_language_already_shown_is_harmless(caplog):
+    telegram = FakeTelegram()
+    telegram.failures["editMessageText"] = [not_modified()]
+
+    with caplog.at_level(logging.ERROR):
+        converse(telegram, button_press("lang:ar"), text_message("/start"))
+
+    assert caplog.records == []
+    assert telegram.sent("sendMessage")[0]["text"] == said("help", "ar")
+
+
+def test_the_default_language_is_set_in_one_place(monkeypatch):
+    monkeypatch.setattr(bot, "DEFAULT_LANGUAGE", "fr")
+    telegram = FakeTelegram()
+
+    converse(telegram, text_message("/start"))
+
+    assert telegram.sent("sendMessage")[0]["text"] == said("help", "fr")
+
+
+def test_a_language_choice_survives_a_restart(tmp_path):
+    state_file = tmp_path / "state.pickle"
+    converse(FakeTelegram(), button_press("lang:ru"), state_file=state_file)
+    after_restart = FakeTelegram()
+
+    converse(after_restart, text_message("/start"), state_file=state_file)
+
+    assert after_restart.sent("sendMessage")[0]["text"] == said("help", "ru")
+
+
+def test_one_users_language_does_not_change_anothers():
+    telegram = FakeTelegram()
+    stranger = text_message("/start")
+    stranger["message"]["from"] = {"id": 77, "is_bot": False, "first_name": "Other"}
+    stranger["message"]["chat"] = {"id": 77, "type": "private"}
+
+    converse(telegram, button_press("lang:en"), stranger)
+
+    assert telegram.sent("sendMessage")[0]["text"] == said("help", "ar")
+
+
+# -- Conversation (in the default language) -------------------------------------
 def test_a_video_is_answered_with_the_part_length_buttons():
     telegram = FakeTelegram()
 
     converse(telegram, video_message(message_id=10))
 
     reply = telegram.sent("sendMessage")[0]
-    buttons = [b for row in reply["reply_markup"]["inline_keyboard"] for b in row]
-    assert [b["callback_data"] for b in buttons] == [
+    assert reply["text"] == said("ask_length")
+    assert [b["callback_data"] for b in buttons_of(reply)] == [
         "cut:30", "cut:60", "cut:90", "cut:120", "cut:custom",
     ]
-    assert "WhatsApp" in buttons[2]["text"]
+    assert buttons_of(reply)[2]["text"] == "90 ثانية – واتساب"
+    assert buttons_of(reply)[4]["text"] == said("custom_button")
     assert reply["reply_parameters"]["message_id"] == 10
 
 
@@ -125,7 +255,7 @@ def test_a_video_over_20_mb_is_refused_without_buttons():
     converse(telegram, video_message(size=21 * MB))
 
     reply = telegram.sent("sendMessage")[0]
-    assert "20 MB" in reply["text"]
+    assert reply["text"] == said("too_big")
     assert "reply_markup" not in reply
 
 
@@ -135,7 +265,7 @@ def test_a_video_over_15_minutes_is_refused_without_buttons():
     converse(telegram, video_message(duration=16 * 60))
 
     reply = telegram.sent("sendMessage")[0]
-    assert "15 minutes" in reply["text"]
+    assert reply["text"] == said("too_long")
     assert "reply_markup" not in reply
 
 
@@ -146,13 +276,13 @@ def test_choosing_a_length_sends_back_numbered_parts_that_fit_it(clip, tmp_path)
     converse(telegram, video, button_press("cut:5", on=video))
 
     uploads = telegram.sent("sendVideo")
-    assert [u["caption"] for u in uploads] == ["Part 1/3", "Part 2/3", "Part 3/3"]
+    assert [u["caption"] for u in uploads] == ["الجزء 1 من 3", "الجزء 2 من 3", "الجزء 3 من 3"]
     assert all(u["chat_id"] == 5 and u["supports_streaming"] for u in uploads)
     assert all((u["width"], u["height"]) == (640, 360) for u in uploads)
     durations = [duration_of(path) for path in save_videos(telegram, tmp_path)]
     assert all(d <= 5 for d in durations)
     assert sum(durations) == pytest.approx(10.0, abs=0.3)
-    assert "Done" in telegram.texts()[-1]
+    assert telegram.texts()[-1] == said("done", total=3, limit=5)
 
 
 def test_a_video_that_already_fits_is_not_cut(clip):
@@ -162,7 +292,7 @@ def test_a_video_that_already_fits_is_not_cut(clip):
     converse(telegram, video, button_press("cut:30", on=video))
 
     assert telegram.sent("sendVideo") == []
-    assert "already fits" in telegram.texts()[-1]
+    assert telegram.texts()[-1] == said("already_fits", duration=10, limit=30)
 
 
 def test_custom_length_is_asked_for_then_used(clip):
@@ -178,8 +308,8 @@ def test_custom_length_is_asked_for_then_used(clip):
     )
 
     texts = telegram.texts()
-    assert "seconds" in texts[1]             # asked for the length
-    assert "between 5 and 600" in texts[2]   # "soon" was not a length
+    assert texts[1] == said("ask_custom")
+    assert texts[2] == said("bad_custom")  # "soon" was not a length
     assert len(telegram.sent("sendVideo")) == 3
 
 
@@ -188,7 +318,7 @@ def test_text_with_no_video_waiting_gets_a_hint():
 
     converse(telegram, text_message("hello"))
 
-    assert "Send me a video" in telegram.texts()[0]
+    assert telegram.texts()[0] == said("hint")
 
 
 def test_button_under_a_deleted_video_asks_to_send_it_again():
@@ -197,7 +327,7 @@ def test_button_under_a_deleted_video_asks_to_send_it_again():
     converse(telegram, button_press("cut:60", on=None))
 
     answer = telegram.sent("answerCallbackQuery")[0]
-    assert "send it again" in answer["text"] and answer["show_alert"]
+    assert answer["text"] == said("gone") and answer["show_alert"]
     assert telegram.sent("getFile") == []
 
 
@@ -218,7 +348,7 @@ def test_a_second_request_while_cutting_is_turned_away(clip):
     converse(telegram, video, button_press("cut:5", on=video), button_press("cut:5", on=video))
 
     alerts = [a for a in telegram.sent("answerCallbackQuery") if a.get("text")]
-    assert len(alerts) == 1 and "still working" in alerts[0]["text"]
+    assert len(alerts) == 1 and alerts[0]["text"] == said("busy")
     assert len(telegram.sent("sendVideo")) == 3  # one job's worth, not two
 
 
@@ -229,8 +359,10 @@ def test_flood_control_is_waited_out_and_the_part_still_arrives(clip):
 
     converse(telegram, video, button_press("cut:5", on=video))
 
-    captions = [u["caption"] for u in telegram.sent("sendVideo")]
-    assert captions == ["Part 1/3", "Part 1/3", "Part 2/3", "Part 3/3"]  # first try was refused
+    numbers = [u["caption"] for u in telegram.sent("sendVideo")]
+    first = said("caption", number=1, total=3)
+    assert numbers == [first, first, said("caption", number=2, total=3),
+                       said("caption", number=3, total=3)]  # the first try was refused
     assert len(telegram.videos) == 3
 
 
@@ -242,7 +374,7 @@ def test_a_broken_video_gets_an_apology_and_frees_the_user(tmp_path):
 
     still_busy = converse(telegram, video, button_press("cut:60", on=video))
 
-    assert "Sorry" in telegram.texts()[-1]
+    assert telegram.texts()[-1] == said("failed")
     assert telegram.sent("sendVideo") == []
     assert still_busy == set()
 
@@ -254,7 +386,7 @@ def test_telegram_refusing_the_download_as_too_big_is_explained(clip):
 
     converse(telegram, video, button_press("cut:60", on=video))
 
-    assert "20 MB" in telegram.texts()[-1]
+    assert telegram.texts()[-1] == said("too_big")
     assert telegram.sent("sendVideo") == []
 
 
@@ -265,18 +397,19 @@ def test_a_cut_needing_too_many_parts_is_refused(clip, monkeypatch):
 
     converse(telegram, video, button_press("cut:5", on=video))
 
-    assert "longer part length" in telegram.texts()[-1]
+    assert telegram.texts()[-1] == said("too_many_parts", total=3)
+    assert "2" in telegram.texts()[-1]
     assert telegram.sent("sendVideo") == []
 
 
-def test_a_downloaded_video_longer_than_15_minutes_is_refused(clip, monkeypatch):
+def test_a_downloaded_video_longer_than_the_limit_is_refused(clip, monkeypatch):
     monkeypatch.setattr(bot, "MAX_SOURCE_SECONDS", 8)  # the clip is 10 s
     telegram = FakeTelegram(files={"clip": clip})
     document = document_message("clip")  # a file carries no duration up front
 
     converse(telegram, document, button_press("cut:5", on=document))
 
-    assert "too long" in telegram.texts()[-1]
+    assert telegram.texts()[-1] == said("too_long")
     assert telegram.sent("sendVideo") == []
 
 
@@ -288,7 +421,7 @@ def test_a_message_that_is_not_a_video_gets_a_hint():
         "message_id": 30, "date": 1_800_000_000, "chat": {"id": 5, "type": "private"},
         "from": {"id": 5, "is_bot": False, "first_name": "Tester"}, "photo": [photo]}})
 
-    assert "Send me a video" in telegram.texts()[0]
+    assert telegram.texts()[0] == said("hint")
 
 
 def test_a_video_posted_in_a_group_is_left_alone():
@@ -299,6 +432,19 @@ def test_a_video_posted_in_a_group_is_left_alone():
     converse(telegram, update)
 
     assert telegram.calls == [("getMe", {})]
+
+
+def test_working_files_are_deleted_when_the_job_ends(clip, tmp_path, monkeypatch):
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(workdir))
+    telegram = FakeTelegram(files={"clip": clip})
+    video = video_message("clip")
+
+    converse(telegram, video, button_press("cut:5", on=video))
+
+    assert len(telegram.videos) == 3
+    assert list(workdir.iterdir()) == []
 
 
 # -- Startup --------------------------------------------------------------------
@@ -337,27 +483,37 @@ def test_starting_without_ffmpeg_exits_naming_the_missing_tool(monkeypatch):
         bot.main()
 
 
-def test_a_token_telegram_rejects_exits_with_a_clear_message(monkeypatch):
+def test_a_token_telegram_rejects_exits_with_a_clear_message(monkeypatch, tmp_path):
     class RejectedByTelegram:
         def run_polling(self, **_kwargs):
             raise InvalidToken("The token was rejected by the server.")
 
     monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
-    monkeypatch.setattr(bot, "build_application", lambda token: RejectedByTelegram())
+    monkeypatch.setattr(bot, "STATE_FILE", tmp_path / "data" / "state.pickle")
+    monkeypatch.setattr(bot, "build_application", lambda token, **_kwargs: RejectedByTelegram())
     monkeypatch.setenv("BOT_TOKEN", "123456:WRONG-TOKEN")
 
     with pytest.raises(SystemExit, match="Telegram rejected BOT_TOKEN"):
         bot.main()
 
 
-def test_working_files_are_deleted_when_the_job_ends(clip, tmp_path, monkeypatch):
-    workdir = tmp_path / "work"
-    workdir.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(workdir))
-    telegram = FakeTelegram(files={"clip": clip})
-    video = video_message("clip")
+def test_starting_keeps_language_choices_in_a_file_whose_folder_it_creates(monkeypatch, tmp_path):
+    started = {}
 
-    converse(telegram, video, button_press("cut:5", on=video))
+    class Running:
+        def run_polling(self, **_kwargs):
+            started["polling"] = True
 
-    assert len(telegram.videos) == 3
-    assert list(workdir.iterdir()) == []
+    def build(token, **kwargs):
+        started.update(kwargs)
+        return Running()
+
+    monkeypatch.setattr(bot, "load_dotenv", lambda *args: None)
+    monkeypatch.setattr(bot, "STATE_FILE", tmp_path / "data" / "state.pickle")
+    monkeypatch.setattr(bot, "build_application", build)
+    monkeypatch.setenv("BOT_TOKEN", "123456:TEST-TOKEN")
+
+    bot.main()
+
+    assert started == {"state_file": tmp_path / "data" / "state.pickle", "polling": True}
+    assert (tmp_path / "data").is_dir()

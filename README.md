@@ -14,6 +14,15 @@ Each part is re-encoded to H.264 + AAC MP4 and is half a second shorter than
 the limit you chose, so the status app never trims it. Videos larger than 720p
 are scaled down to 720p.
 
+## Languages
+
+The bot speaks Arabic, Russian, Kazakh, Kyrgyz, French and English. Everyone
+starts in **Arabic**; `/start`, `/help` and `/language` show the language
+buttons, and the choice is remembered per user (in `data/state.pickle`).
+
+All wording lives in `messages.py`. The default language is `DEFAULT_LANGUAGE`
+in `config.py`.
+
 ## Run it
 
 You need Python 3.11+, `ffmpeg`, and a bot token from
@@ -30,8 +39,11 @@ Or with Docker (ffmpeg is included in the image):
 
 ```bash
 docker build -t videocutterbot .
-docker run -d --restart unless-stopped --env-file .env videocutterbot
+docker run -d --restart unless-stopped --env-file .env \
+    -v videocutterbot-data:/app/data videocutterbot
 ```
+
+The `-v` volume keeps users' language choices when the container is replaced.
 
 ## Limits
 
@@ -59,4 +71,5 @@ fake Telegram server, so they need no token and no network.
 
 - `bot.py` – Telegram handlers and the cutting job
 - `cutter.py` – split maths, `ffprobe` and `ffmpeg` calls
-- `config.py` – presets and limits
+- `messages.py` – everything the bot says, in all six languages
+- `config.py` – presets, limits and the default language

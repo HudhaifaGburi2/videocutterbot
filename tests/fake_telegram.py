@@ -125,6 +125,13 @@ def too_many_requests(retry_after=1):
     }
 
 
+def not_modified():
+    return 400, {"ok": False, "error_code": 400,
+                 "description": "Bad Request: message is not modified: specified new message "
+                                "content and reply markup are exactly the same as a current "
+                                "content and reply markup of the message"}
+
+
 def file_too_big():
     return 400, {"ok": False, "error_code": 400, "description": "Bad Request: file is too big"}
 
@@ -174,8 +181,8 @@ def button_press(data, *, on=None, keyboard_message_id=11):
 
 # -- Running the real application against the fake ------------------------------
 @contextlib.asynccontextmanager
-async def running_bot(telegram):
-    app = build_application("123456:TEST-TOKEN", request=telegram)
+async def running_bot(telegram, state_file=None):
+    app = build_application("123456:TEST-TOKEN", request=telegram, state_file=state_file)
     await app.initialize()
     await app.start()
     try:

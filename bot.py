@@ -4,6 +4,7 @@ import asyncio
 import datetime as dtm
 import logging
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -18,10 +19,13 @@ from telegram.ext import (
     CommandHandler,
     ContextTypes,
     MessageHandler,
+    PersistenceInput,
+    PicklePersistence,
     filters,
 )
 
 from config import (
+    DEFAULT_LANGUAGE,
     MAX_CUSTOM_SECONDS,
     MAX_INPUT_BYTES,
     MAX_JOBS,
@@ -32,6 +36,7 @@ from config import (
     PRESETS,
 )
 from cutter import CutError, VideoInfo, cut_part, plan_parts, probe
+from messages import LANGUAGES, button_label, text
 
 # python-telegram-bot is moving durations from numbers to timedelta; opt in to
 # the new form now so the library does not warn on every video.
@@ -39,29 +44,36 @@ os.environ.setdefault("PTB_TIMEDELTA", "1")
 
 log = logging.getLogger("videocutterbot")
 
-MAX_INPUT_MB = MAX_INPUT_BYTES // (1024 * 1024)
-MAX_SOURCE_MINUTES = MAX_SOURCE_SECONDS // 60
-CUSTOM_RANGE = f"between {MIN_CUSTOM_SECONDS} and {MAX_CUSTOM_SECONDS}"
+# Each user's chosen language is kept here so it survives a restart.
+STATE_FILE = Path(__file__).with_name("data") / "state.pickle"
 
-HELP = (
-    "Send me a video and choose how long each part should be.\n"
-    "I cut it into parts that fit WhatsApp Status and other stories, "
-    "then send them back in order.\n"
-    f"Videos can be up to {MAX_INPUT_MB} MB and {MAX_SOURCE_MINUTES} minutes long."
-)
-HINT = "Send me a video to cut. /help shows how it works."
-ASK_LENGTH = "How long should each part be?"
-ASK_CUSTOM = f"Send the part length in seconds, {CUSTOM_RANGE}."
-BAD_CUSTOM = f"Please send a whole number of seconds {CUSTOM_RANGE}."
-TOO_BIG = (
-    f"This video is larger than {MAX_INPUT_MB} MB, the most Telegram lets me download. "
-    "Please send a smaller or more compressed version."
-)
-TOO_LONG = f"This video is too long. I can cut videos of up to {MAX_SOURCE_MINUTES} minutes."
-GONE = "I can't find that video any more. Please send it again."
-BUSY = "I'm still working on your previous video. Please wait until it's done."
-QUEUED = "Other videos are ahead of yours. I'll start as soon as one finishes…"
-FAILED = "Sorry, I couldn't cut this video. Please send it again, or try a different file."
+# A typed part length: a whole number, optionally followed by a word for seconds.
+_LENGTH = re.compile(r"(\d+)\s*(\D*)")
+_SECOND_WORDS = {
+    "", "s", "sec", "secs", "second", "seconds", "seconde", "secondes",
+    "с", "сек", "секунд", "секунда", "секунды",
+    "ث", "ثانية", "ثواني", "ثوان",
+}
+
+
+def tr(lang: str, key: str, **values) -> str:
+    """A message from the catalog with the bot's limits filled in."""
+    return text(
+        lang,
+        key,
+        max_mb=MAX_INPUT_BYTES // (1024 * 1024),
+        max_minutes=MAX_SOURCE_SECONDS // 60,
+        min=MIN_CUSTOM_SECONDS,
+        max=MAX_CUSTOM_SECONDS,
+        max_parts=MAX_PARTS,
+        **values,
+    )
+
+
+def language_of(context: ContextTypes.DEFAULT_TYPE) -> str:
+    """The language this user picked, or the default if they have not."""
+    lang = context.user_data.get("lang")
+    return lang if lang in LANGUAGES else DEFAULT_LANGUAGE
 
 
 def _seconds(value):
@@ -69,75 +81,98 @@ def _seconds(value):
     return value.total_seconds() if isinstance(value, dtm.timedelta) else value
 
 
-def parse_seconds(text: str) -> int | None:
-    """Read a part length such as "45" or "45s"; None if it is not usable."""
-    cleaned = text.strip().lower()
-    for suffix in ("seconds", "second", "secs", "sec", "s"):
-        if cleaned.endswith(suffix):
-            cleaned = cleaned[: -len(suffix)].strip()
-            break
-    if not cleaned.isdecimal():
+def parse_seconds(typed: str) -> int | None:
+    """Read a part length such as "45", "45s" or "٤٥ ث"; None if unusable."""
+    match = _LENGTH.fullmatch(typed.strip().lower())
+    if match is None or match[2].strip(" .") not in _SECOND_WORDS:
         return None
-    seconds = int(cleaned)
+    seconds = int(match[1])
     return seconds if MIN_CUSTOM_SECONDS <= seconds <= MAX_CUSTOM_SECONDS else None
 
 
 def check_upload(file_size: int | None, duration: float | None) -> str | None:
-    """Return what is wrong with an incoming video, or None if it can be cut."""
+    """Return the message key for what is wrong with a video, or None."""
     if file_size is not None and file_size > MAX_INPUT_BYTES:
-        return TOO_BIG
+        return "too_big"
     if duration is not None and duration > MAX_SOURCE_SECONDS:
-        return TOO_LONG
+        return "too_long"
     return None
 
 
-def length_keyboard() -> InlineKeyboardMarkup:
+def length_keyboard(lang: str) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(label, callback_data=f"cut:{seconds}")]
-        for seconds, label in PRESETS
+        [InlineKeyboardButton(button_label(lang, seconds, app), callback_data=f"cut:{seconds}")]
+        for seconds, app in PRESETS
     ]
-    rows.append([InlineKeyboardButton("Custom length", callback_data="cut:custom")])
+    rows.append([InlineKeyboardButton(tr(lang, "custom_button"), callback_data="cut:custom")])
     return InlineKeyboardMarkup(rows)
+
+
+def language_keyboard() -> InlineKeyboardMarkup:
+    buttons = [
+        InlineKeyboardButton(name, callback_data=f"lang:{code}")
+        for code, name in LANGUAGES.items()
+    ]
+    return InlineKeyboardMarkup([buttons[i:i + 2] for i in range(0, len(buttons), 2)])
 
 
 # -- Handlers -------------------------------------------------------------------
 async def show_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(HELP)
+    """Explain the bot, with the language buttons underneath."""
+    await update.effective_message.reply_text(
+        tr(language_of(context), "help"), reply_markup=language_keyboard()
+    )
 
 
 async def show_hint(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(HINT)
+    await update.effective_message.reply_text(tr(language_of(context), "hint"))
+
+
+async def on_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    code = query.data.removeprefix("lang:")
+    await query.answer()
+    if code not in LANGUAGES:  # not one of our buttons
+        return
+    context.user_data["lang"] = code
+    try:
+        await query.edit_message_text(tr(code, "help"), reply_markup=language_keyboard())
+    except BadRequest as err:
+        if "not modified" not in str(err).lower():  # tapping the current language
+            raise
 
 
 async def on_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
+    lang = language_of(context)
     media = message.video or message.document
     problem = check_upload(media.file_size, _seconds(getattr(media, "duration", None)))
     if problem:
-        await message.reply_text(problem)
+        await message.reply_text(tr(lang, problem))
         return
     # Replying to the video lets the button handler find it again later
     # without the bot having to remember anything.
     await message.reply_text(
-        ASK_LENGTH,
-        reply_markup=length_keyboard(),
+        tr(lang, "ask_length"),
+        reply_markup=length_keyboard(lang),
         reply_parameters=ReplyParameters(message_id=message.message_id),
     )
 
 
 async def on_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
+    lang = language_of(context)
     source = getattr(query.message, "reply_to_message", None)
     media = source and (source.video or source.document)
     if media is None:
-        await query.answer(GONE, show_alert=True)
+        await query.answer(tr(lang, "gone"), show_alert=True)
         return
 
     choice = query.data.removeprefix("cut:")
     if choice == "custom":
         context.user_data["custom_file_id"] = media.file_id
         await query.answer()
-        await query.edit_message_text(ASK_CUSTOM)
+        await query.edit_message_text(tr(lang, "ask_custom"))
         return
 
     seconds = parse_seconds(choice)
@@ -145,26 +180,27 @@ async def on_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.answer()
         return
     if not start_job(update, context, media.file_id, seconds, query.message):
-        await query.answer(BUSY, show_alert=True)
+        await query.answer(tr(lang, "busy"), show_alert=True)
         return
     await query.answer()
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
+    lang = language_of(context)
     file_id = context.user_data.get("custom_file_id")
     if file_id is None:
-        await message.reply_text(HINT)
+        await message.reply_text(tr(lang, "hint"))
         return
     seconds = parse_seconds(message.text)
     if seconds is None:
-        await message.reply_text(BAD_CUSTOM)
+        await message.reply_text(tr(lang, "bad_custom"))
         return
     if update.effective_user.id in context.bot_data["busy"]:
-        await message.reply_text(BUSY)
+        await message.reply_text(tr(lang, "busy"))
         return
     del context.user_data["custom_file_id"]
-    status = await message.reply_text("Starting…")
+    status = await message.reply_text(tr(lang, "starting"))
     start_job(update, context, file_id, seconds, status)
 
 
@@ -182,76 +218,71 @@ def start_job(update: Update, context: ContextTypes.DEFAULT_TYPE, file_id, limit
     busy.add(user_id)
     context.application.create_task(
         run_job(context.bot, context.bot_data, user_id, update.effective_chat.id,
-                file_id, limit, status),
+                file_id, limit, status, language_of(context)),
         update=update,
     )
     return True
 
 
-async def run_job(bot, state, user_id, chat_id, file_id, limit, status) -> None:
-    async def say(text: str) -> None:
+async def run_job(bot, state, user_id, chat_id, file_id, limit, status, lang) -> None:
+    async def say(key: str, **values) -> None:
         try:
-            await status.edit_text(text)
+            await status.edit_text(tr(lang, key, **values))
         except TelegramError as err:  # e.g. the user deleted the status message
             log.info("Could not update the status message: %s", err)
 
     try:
         if state["slots"].locked():
-            await say(QUEUED)
+            await say("queued")
         async with state["slots"]:
-            await process_video(bot, chat_id, file_id, limit, say)
+            await process_video(bot, chat_id, file_id, limit, lang, say)
     except CutError as err:
         log.warning("Cutting failed: %s", err)
-        await say(FAILED)
+        await say("failed")
     except Exception:
         log.exception("Job failed")
-        await say(FAILED)
+        await say("failed")
     finally:
         state["busy"].discard(user_id)
 
 
-async def process_video(bot, chat_id, file_id, limit, say) -> None:
+async def process_video(bot, chat_id, file_id, limit, lang, say) -> None:
     """Download the video, cut it, and send the parts back in order."""
     with tempfile.TemporaryDirectory(prefix="videocutter-") as workdir:
         source = Path(workdir) / "source"
-        await say("Downloading…")
+        await say("downloading")
         try:
             remote = await bot.get_file(file_id)
         except BadRequest as err:
             if "too big" in str(err).lower():
-                await say(TOO_BIG)
+                await say("too_big")
                 return
             raise
         await remote.download_to_drive(source, read_timeout=60)
 
         info = await probe(source)
         if info.duration > MAX_SOURCE_SECONDS:
-            await say(TOO_LONG)
+            await say("too_long")
             return
         if info.duration <= limit:
-            await say(
-                f"This video is {info.duration:.0f} seconds long, so it already fits "
-                f"{limit} seconds. Nothing to cut."
-            )
+            await say("already_fits", duration=round(info.duration), limit=limit)
             return
         parts = plan_parts(info.duration, limit)
         total = len(parts)
         if total > MAX_PARTS:
-            await say(
-                f"That would make {total} parts, and I send at most {MAX_PARTS}. "
-                "Please choose a longer part length."
-            )
+            await say("too_many_parts", total=total)
             return
 
         for number, (start, length) in enumerate(parts, 1):
-            await say(f"Cutting part {number} of {total}…")
+            await say("cutting", number=number, total=total)
             part = Path(workdir) / f"part-{number}-of-{total}.mp4"
             await cut_part(source, part, start, length)
             if part.stat().st_size > MAX_OUTPUT_BYTES:
                 raise CutError(f"part {number} is too large to send")
-            await send_part(bot, chat_id, part, await probe(part), f"Part {number}/{total}")
+            caption = tr(lang, "caption", number=number, total=total)
+            await send_part(bot, chat_id, part, await probe(part), caption)
             part.unlink()
-        await say(f"Done: {total} parts, each within {limit} seconds.")
+        await say("done", total=total, limit=limit)
 
 
 async def send_part(bot, chat_id, path: Path, info: VideoInfo, caption: str) -> None:
@@ -277,21 +308,31 @@ async def send_part(bot, chat_id, path: Path, info: VideoInfo, caption: str) -> 
 
 
 # -- Wiring ---------------------------------------------------------------------
-def build_application(token: str, request=None) -> Application:
-    """Create the bot. `request` swaps the HTTP transport (used by the tests)."""
+def build_application(token: str, request=None, state_file=None) -> Application:
+    """Create the bot.
+
+    `request` swaps the HTTP transport (used by the tests). `state_file` is
+    where language choices are saved; without it they last until a restart.
+    """
     builder = ApplicationBuilder().token(token)
     if request is None:
         builder = builder.read_timeout(30).write_timeout(30).media_write_timeout(300)
     else:
         builder = builder.request(request)
+    if state_file is not None:
+        only_user_data = PersistenceInput(
+            bot_data=False, chat_data=False, user_data=True, callback_data=False
+        )
+        builder = builder.persistence(PicklePersistence(state_file, store_data=only_user_data))
     app = builder.build()
 
     app.bot_data["busy"] = set()  # ids of users with a job running
     app.bot_data["slots"] = asyncio.Semaphore(MAX_JOBS)
 
     private = filters.UpdateType.MESSAGE & filters.ChatType.PRIVATE
-    app.add_handler(CommandHandler(["start", "help"], show_help))
+    app.add_handler(CommandHandler(["start", "help", "language", "lang"], show_help))
     app.add_handler(MessageHandler(private & (filters.VIDEO | filters.Document.VIDEO), on_video))
+    app.add_handler(CallbackQueryHandler(on_language, pattern=r"^lang:"))
     app.add_handler(CallbackQueryHandler(on_choice, pattern=r"^cut:"))
     app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(MessageHandler(private & ~filters.COMMAND, show_hint))
@@ -318,8 +359,9 @@ def main() -> None:
     # httpx logs every request URL at INFO, and those URLs contain the bot token.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     try:
-        build_application(token).run_polling(
+        build_application(token, state_file=STATE_FILE).run_polling(
             allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY]
         )
     except InvalidToken:

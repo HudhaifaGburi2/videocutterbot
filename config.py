@@ -1,12 +1,16 @@
 """Presets and limits. Change the numbers here, nowhere else."""
 
-# Buttons offered for every video: (part length in seconds, label).
+# The language every user starts in, until they tap another one.
+# One of the codes in messages.LANGUAGES: ar, ru, kk, ky, fr, en.
+DEFAULT_LANGUAGE = "ar"
+
+# Buttons offered for every video: (part length in seconds, app it suits).
 # Status limits change now and then; check the app's trim screen if unsure.
 PRESETS = [
-    (30, "30s"),
-    (60, "60s – Instagram / Snapchat"),
-    (90, "90s – WhatsApp"),
-    (120, "120s – Facebook"),
+    (30, ""),
+    (60, "Instagram / Snapchat"),
+    (90, "WhatsApp"),
+    (120, "Facebook"),
 ]
 
 # Range accepted when the user types a custom part length.
