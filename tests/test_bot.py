@@ -723,10 +723,82 @@ def test_the_bot_still_starts_when_the_picture_file_is_missing(monkeypatch, tmp_
     assert telegram.profile["commands"][""] == menu("ar")
 
 
-def test_the_profile_is_published_each_time_the_bot_starts():
+def test_the_profile_is_published_each_time_the_bot_starts(monkeypatch):
+    published = []
+
+    async def remember(app):
+        published.append(app)
+
+    monkeypatch.setattr(bot, "publish_profile", remember)
+    monkeypatch.setenv("HEALTH_PORT", "0")
     app = bot.build_application("123456:TEST-TOKEN", request=FakeTelegram())
 
-    assert app.post_init is bot.publish_profile
+    async def scenario():
+        await app.post_init(app)
+        await app.post_stop(app)
+
+    asyncio.run(scenario())
+
+    assert published == [app]
+
+
+# -- Health check for hosting platforms (Coolify, Docker) ------------------------
+async def get(port, path):
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+    await writer.drain()
+    answer = await reader.read()
+    writer.close()
+    return answer.split(b"\r\n", 1)[0].decode(), answer.rsplit(b"\r\n\r\n", 1)[-1]
+
+
+def port_of(app):
+    return app.bot_data["health"].sockets[0].getsockname()[1]
+
+
+def test_health_endpoint_answers_ok_while_the_bot_runs(monkeypatch):
+    monkeypatch.setenv("HEALTH_PORT", "0")
+
+    async def scenario():
+        async with running_bot(FakeTelegram()) as app:
+            await bot.start_health_server(app)
+            try:
+                return await get(port_of(app), "/health"), await get(port_of(app), "/other")
+            finally:
+                await bot.stop_health_server(app)
+
+    healthy, other = asyncio.run(scenario())
+
+    assert healthy == ("HTTP/1.1 200 OK", b"ok\n")
+    assert other[0] == "HTTP/1.1 404 Not Found"
+
+
+def test_health_endpoint_reports_a_bot_that_is_not_running(monkeypatch):
+    monkeypatch.setenv("HEALTH_PORT", "0")
+    app = bot.build_application("123456:TEST-TOKEN", request=FakeTelegram())
+
+    async def scenario():
+        await bot.start_health_server(app)
+        try:
+            return await get(port_of(app), "/health")
+        finally:
+            await bot.stop_health_server(app)
+
+    assert asyncio.run(scenario())[0] == "HTTP/1.1 503 Service Unavailable"
+
+
+def test_stopping_the_bot_closes_the_health_endpoint(monkeypatch):
+    monkeypatch.setenv("HEALTH_PORT", "0")
+    app = bot.build_application("123456:TEST-TOKEN", request=FakeTelegram())
+
+    async def scenario():
+        await bot.start_health_server(app)
+        port = port_of(app)
+        await app.post_stop(app)
+        with pytest.raises(OSError):
+            await asyncio.open_connection("127.0.0.1", port)
+
+    asyncio.run(scenario())
 
 
 def test_working_folders_left_by_a_crash_are_removed_at_startup(tmp_path, monkeypatch):

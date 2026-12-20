@@ -445,6 +445,55 @@ async def _publish_picture(bot) -> None:
         await bot.set_my_profile_photo(InputProfilePhotoStatic(picture))
 
 
+# -- Health check ---------------------------------------------------------------
+async def start_health_server(app: Application) -> None:
+    """Answer GET /health with 200 while the bot runs, for Coolify or Docker.
+
+    Listens on the port in HEALTH_PORT (8080 if unset).
+    """
+
+    async def answer(reader, writer) -> None:
+        try:
+            request = await asyncio.wait_for(reader.readline(), 5)
+            parts = request.split()
+            if len(parts) < 2 or parts[1].split(b"?")[0] != b"/health":
+                status, body = "404 Not Found", b"not found\n"
+            elif app.running:
+                status, body = "200 OK", b"ok\n"
+            else:
+                status, body = "503 Service Unavailable", b"not running\n"
+            writer.write(
+                f"HTTP/1.1 {status}\r\nContent-Type: text/plain\r\n"
+                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body
+            )
+            await writer.drain()
+        except (TimeoutError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    port = int(os.environ.get("HEALTH_PORT", "8080"))
+    app.bot_data["health"] = await asyncio.start_server(answer, "0.0.0.0", port)
+    log.info("Health check listening on port %s at /health", port)
+
+
+async def stop_health_server(app: Application) -> None:
+    server = app.bot_data.pop("health", None)
+    if server is not None:
+        server.close()
+        await server.wait_closed()
+
+
+async def on_startup(app: Application) -> None:
+    await start_health_server(app)
+    await publish_profile(app)
+
+
+async def on_stop(app: Application) -> None:
+    await cancel_jobs(app)
+    await stop_health_server(app)
+
+
 # -- Wiring ---------------------------------------------------------------------
 def build_application(token: str, request=None, state_file=None) -> Application:
     """Create the bot.
@@ -452,7 +501,7 @@ def build_application(token: str, request=None, state_file=None) -> Application:
     `request` swaps the HTTP transport (used by the tests). `state_file` is
     where language choices are saved; without it they last until a restart.
     """
-    builder = ApplicationBuilder().token(token).post_init(publish_profile).post_stop(cancel_jobs)
+    builder = ApplicationBuilder().token(token).post_init(on_startup).post_stop(on_stop)
     if request is None:
         builder = builder.read_timeout(30).write_timeout(30).media_write_timeout(300)
     else:

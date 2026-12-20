@@ -61,6 +61,16 @@ docker run -d --restart unless-stopped --env-file .env \
 
 The `-v` volume keeps users' language choices when the container is replaced.
 
+### Coolify
+
+Create the app from this public repository with the **Dockerfile** build pack,
+add `BOT_TOKEN` as an environment variable, and add a volume mounted at
+`/app/data`. The bot needs no domain.
+
+For the health check, use path `/health` on port `8080`; it answers `200 ok`
+while the bot runs. The Docker image also has the same check built in. Set
+`HEALTH_PORT` to use another port.
+
 ## Limits
 
 - Videos up to **20 MB**, **15 minutes** and 4K. 20 MB is the most Telegram's
